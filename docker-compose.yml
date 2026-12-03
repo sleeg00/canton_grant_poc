@@ -1,0 +1,43 @@
+# One-command reproduction:
+#   docker compose up --build --abort-on-container-exit
+# Writes results/docker-run/phase0.{json,md} and prints how far they are from
+# the committed results/phase0.json. The committed results are not modified.
+services:
+  canton:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: canton
+    command: >
+      daemon -c infra/topology.conf --bootstrap infra/bootstrap.canton
+      --log-file-name /tmp/canton.log
+    environment:
+      BOOTSTRAP_DONE_FILE: /tmp/bootstrap-done
+      # Traffic parameters; see README "Environment"
+      TC_READ_VS_WRITE: ${TC_READ_VS_WRITE:-4}
+      TC_BASE_EVENT_COST: ${TC_BASE_EVENT_COST:-0}
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/bootstrap-done"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+
+  bench:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: bench
+    # Share the canton container's network so the JSON APIs are on localhost,
+    # exactly as when everything runs on one machine.
+    network_mode: "service:canton"
+    depends_on:
+      canton:
+        condition: service_healthy
+    environment:
+      RESULTS_DIR: /work/out
+    volumes:
+      - ./results/docker-run:/work/out
+    command: >
+      sh -c "python3 -I bench/phase0.py
+      && python3 -I bench/compare.py results/phase0.json out/phase0.json"

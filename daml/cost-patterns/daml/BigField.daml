@@ -1,0 +1,99 @@
+-- =============================================================================
+-- Pair 1: changing a small field on a contract that also carries a large payload.
+--
+-- Scenario: an asset has a large description (`metadata`) that rarely changes and
+--           a small `status` that changes often (e.g. an appraisal document stays
+--           the same while status goes "listed -> for sale -> sold").
+--
+-- Daml reminder: contracts are immutable. A consuming choice archives the
+-- current contract, so "updating" a field means re-creating the contract.
+--
+-- Measured (metadata = 50,000 random chars, one status change):
+--   A  AssetMono, recreate everything ......... 42.6 KB
+--   B1 split, recreate status contract only ...  3.6 KB  (11.8x cheaper than A)
+--   B2 B1 + fetch the metadata contract ....... 42.8 KB  (the saving disappears)
+--   double fetch ............................. 42.7 KB  (same as B2)
+-- Details: results/FINDINGS.md
+-- =============================================================================
+module BigField where
+
+-- -----------------------------------------------------------------------------
+-- A: monolithic. Payload and status live in one contract, so every status
+--    change archives and re-creates the whole payload.
+-- -----------------------------------------------------------------------------
+template AssetMono
+  with
+    issuer : Party
+    owner : Party
+    metadata : Text      -- large, never changes
+    status : Text        -- small, changes often
+  where
+    signatory issuer
+    observer owner
+
+    -- Copies `this` with a new status. The old contract is archived, and the
+    -- large metadata is written again even though it did not change.
+    choice Mono_SetStatus : ContractId AssetMono
+      with newStatus : Text
+      controller issuer
+      do create this with status = newStatus
+
+-- -----------------------------------------------------------------------------
+-- B: split. The payload lives in its own contract (AssetMeta) that status
+--    updates never touch. The two are linked by `assetId`.
+-- -----------------------------------------------------------------------------
+
+-- Payload-only contract. No choices: created once, never touched again.
+template AssetMeta
+  with
+    issuer : Party
+    owner : Party
+    assetId : Text
+    metadata : Text
+  where
+    signatory issuer
+    observer owner
+
+-- Status-only contract. Small, so re-creating it is cheap.
+template AssetStatus
+  with
+    issuer : Party
+    owner : Party
+    assetId : Text
+    status : Text
+  where
+    signatory issuer
+    observer owner
+
+    -- B1: re-creates only the status contract. -> 3.6 KB
+    choice Split_SetStatus : ContractId AssetStatus
+      with newStatus : Text
+      controller issuer
+      do create this with status = newStatus
+
+    -- B2: same as B1, but first fetches the metadata contract to check the id.
+    --     A fetch is read-only, yet the fetched contract is shipped in the
+    --     transaction, so the payload comes back. -> 42.8 KB
+    choice Split_SetStatusWithFetch : ContractId AssetStatus
+      with
+        newStatus : Text
+        metaCid : ContractId AssetMeta
+      controller issuer
+      do
+        meta <- fetch metaCid
+        assertMsg "asset id mismatch" (meta.assetId == assetId)
+        create this with status = newStatus
+
+    -- Pair 6 (negative control): fetch the same contract twice.
+    --     Costs the same as B2's single fetch, so "duplicate fetch" is not a
+    --     useful lint rule.
+    choice Split_SetStatusDoubleFetch : ContractId AssetStatus
+      with
+        newStatus : Text
+        metaCid : ContractId AssetMeta
+      controller issuer
+      do
+        meta1 <- fetch metaCid
+        meta2 <- fetch metaCid
+        assertMsg "asset id mismatch" (meta1.assetId == assetId && meta2.assetId == assetId)
+        create this with status = newStatus

@@ -1,0 +1,97 @@
+-- =============================================================================
+-- Pair 3: batching (N tokens in 1 transaction vs N transactions).
+-- Pair 4: propose/accept (2 transactions) vs a direct choice (1 transaction).
+--
+-- Scenario: an issuer (on participant1) issues tokens to an owner (on
+--           participant2), i.e. across nodes.
+--
+-- Background: every transaction carries a fixed overhead (~3.4 KB here),
+-- regardless of what it contains.
+--
+-- Measured:
+--   Pair 3, N=20: MintMany once (1 tx) 5.8 KB  vs  MintOne x20 (20 tx) 73.2 KB -> 12.6x
+--   Pair 4:       propose 3.5 KB + accept 3.7 KB = 7.1 KB  vs  direct 3.7 KB  -> 1.94x
+-- Details: results/FINDINGS.md
+-- =============================================================================
+module Workflow where
+
+-- Signed by both issuer and owner. They sit on different nodes, so neither
+-- can create it alone; Minter or TokenProposal collects the signatures.
+template Token
+  with
+    issuer : Party
+    owner : Party
+    amount : Int
+    memo : Text
+  where
+    signatory issuer, owner
+
+-- -----------------------------------------------------------------------------
+-- Minter: a standing bilateral agreement. Once both have signed it, the issuer
+-- can create Tokens for the owner alone. The choices are nonconsuming, so the
+-- Minter is reused.
+-- -----------------------------------------------------------------------------
+template Minter
+  with
+    issuer : Party
+    owner : Party
+  where
+    signatory issuer, owner
+
+    -- Batched: creates N tokens inside one transaction, so the fixed
+    -- overhead is paid once. N=20 -> 5.8 KB
+    nonconsuming choice Minter_MintMany : [ContractId Token]
+      with
+        amounts : [Int]
+        memo : Text
+      controller issuer
+      do mapA (\a -> create Token with issuer; owner; amount = a; memo) amounts
+
+    -- Unbatched: one token per call, so N tokens means N submissions and N
+    -- fixed overheads. N=20 -> 73.2 KB total. The Daml looks fine; the cost
+    -- comes from how often the app submits, which a static linter cannot see.
+    -- Also used as Pair 4 B (direct issuance through an existing agreement).
+    nonconsuming choice Minter_MintOne : ContractId Token
+      with
+        amount : Int
+        memo : Text
+      controller issuer
+      do create Token with issuer; owner; amount; memo
+
+-- -----------------------------------------------------------------------------
+-- MinterInvite: setup only (not measured). Issuer creates the invite, owner
+-- accepts, and the result is a Minter signed by both.
+-- -----------------------------------------------------------------------------
+template MinterInvite
+  with
+    issuer : Party
+    owner : Party
+  where
+    signatory issuer
+    observer owner      -- the owner must see the invite to accept it
+
+    choice MinterInvite_Accept : ContractId Minter
+      controller owner
+      do create Minter with issuer; owner
+
+-- -----------------------------------------------------------------------------
+-- Pair 4 A: propose, then accept, for every token.
+--   tx 1: issuer creates TokenProposal (participant1 pays)            -> 3.5 KB
+--   tx 2: owner accepts; the proposal is archived and a Token created
+--         (participant2 pays)                                          -> 3.7 KB
+-- Needed when collecting signatures for the first time, but unnecessary per
+-- token once a standing agreement like Minter exists.
+-- -----------------------------------------------------------------------------
+template TokenProposal
+  with
+    issuer : Party
+    owner : Party
+    amount : Int
+    memo : Text
+  where
+    signatory issuer
+    observer owner
+
+    choice Proposal_Accept : ContractId Token
+      controller owner
+      do create Token with issuer; owner; amount; memo

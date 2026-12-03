@@ -1,0 +1,7 @@
+sdk-version: 3.7.1
+name: cost-patterns
+version: 0.1.4
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib

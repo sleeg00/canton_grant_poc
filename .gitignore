@@ -1,0 +1,15 @@
+# Canton distribution (download separately, see README)
+tools/
+# Runtime logs
+log/
+logs/
+# Build output
+.daml/
+__pycache__/
+*.pyc
+# Editor
+.vscode/
+.DS_Store
+# Local working notes (not published)
+docs/internal/
+results/docker-run/

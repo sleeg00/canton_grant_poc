@@ -1,0 +1,58 @@
+[
+[
+0.0,
+"$ python3 bench/demo.py"
+],
+[
+0.0,
+"▶ local Canton 3.7.2 · 3 participants · traffic control ON (MainNet params)"
+],
+[
+3.77,
+""
+],
+[
+3.77,
+"▶ Scenario 1 — asset with 50 KB metadata, change `status` only"
+],
+[
+9.55,
+"  A  recreate whole contract     est  42,588 B   paid  42,138 B    $2.56  "
+],
+[
+14.99,
+"  B1 split, update status only   est   3,640 B   paid   3,199 B    $0.22  ← 11.7× cheaper"
+],
+[
+17.87,
+"  B2 split + fetch metadata      est  42,650 B   paid  42,476 B    $2.56  ⚠ fetch brings the payload back"
+],
+[
+17.87,
+""
+],
+[
+17.87,
+"▶ Scenario 2 — mint 20 tokens"
+],
+[
+82.51,
+"  20 separate transactions       est  73,480 B   paid  64,700 B    $4.41"
+],
+[
+85.39,
+"  1 batched transaction          est   5,833 B   paid   5,387 B    $0.35  ← 12.6× cheaper"
+],
+[
+85.39,
+""
+],
+[
+85.39,
+"▶ estimate vs paid (request): max error 0.99% over 24 transactions"
+],
+[
+85.39,
+"▶ same feature, different structure → up to 12× traffic cost"
+]
+]

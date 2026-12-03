@@ -1,0 +1,56 @@
+// Bootstraps the local synchronizer, connects 3 participants, and enables
+// traffic control with Global-Synchronizer-like parameters.
+import com.digitalasset.canton.admin.api.client.data.TrafficControlParameters
+import com.digitalasset.canton.config.RequireTypes.{NonNegativeLong, PositiveInt, NonNegativeNumeric, PositiveNumeric}
+import com.digitalasset.canton.config.PositiveFiniteDuration
+
+// MainNet values (docs.sync.global/deployment/traffic.html): readVsWriteScalingFactor = 4,
+// burst 400_000 bytes. baseEventCost on the Global Synchronizer is not yet confirmed -> env override.
+val readVsWrite = sys.env.getOrElse("TC_READ_VS_WRITE", "4").toInt
+val baseEventCost = sys.env.getOrElse("TC_BASE_EVENT_COST", "0").toLong
+
+nodes.local.start()
+bootstrap.synchronizer_local()
+
+val participants = Seq(participant1, participant2, participant3)
+participants.foreach(_.synchronizers.connect_local(sequencer1, alias = "da"))
+utils.retry_until_true { participants.forall(_.synchronizers.active("da")) }
+
+val syncId = sequencer1.synchronizer_id
+
+val tcParams = TrafficControlParameters(
+  maxBaseTrafficAmount = NonNegativeNumeric.tryCreate(400000L),
+  readVsWriteScalingFactor = PositiveNumeric.tryCreate(readVsWrite),
+  maxBaseTrafficAccumulationDuration = PositiveFiniteDuration.ofMinutes(20),
+  setBalanceRequestSubmissionWindowSize = PositiveFiniteDuration.ofMinutes(5),
+  enforceRateLimiting = true,
+  baseEventCost = NonNegativeNumeric.tryCreate(baseEventCost),
+  freeConfirmationResponses = false,
+)
+
+sequencer1.topology.synchronizer_parameters.propose_update(
+  syncId,
+  _.update(trafficControl = Some(tcParams)),
+)
+utils.retry_until_true {
+  sequencer1.topology.synchronizer_parameters.get_dynamic_synchronizer_parameters(syncId).trafficControl.isDefined
+}
+
+// Top up every participant with plenty of extra traffic (1 TB) so measurement never hits limits.
+participants.foreach { p =>
+  sequencer1.traffic_control.set_traffic_balance(p.id, PositiveInt.one, NonNegativeLong.tryCreate(1000000000000L))
+}
+utils.retry_until_true {
+  participants.forall(p => p.traffic_control.traffic_state(syncId).extraTrafficPurchased.value > 0)
+}
+
+
+println("=== traffic control params")
+println(sequencer1.topology.synchronizer_parameters.get_dynamic_synchronizer_parameters(syncId).trafficControl)
+participants.foreach(p => println(s"${p.name}: ${p.traffic_control.traffic_state(syncId)}"))
+participant1.health.ping(participant2)
+println("=== BOOTSTRAP DONE")
+// Marker file for container health checks (docker-compose.yml).
+sys.env.get("BOOTSTRAP_DONE_FILE").foreach { f =>
+  java.nio.file.Files.write(java.nio.file.Paths.get(f), "done".getBytes)
+}

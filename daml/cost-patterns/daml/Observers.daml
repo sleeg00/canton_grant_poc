@@ -1,0 +1,35 @@
+-- =============================================================================
+-- Pair 2: observer fan-out. Cost should scale with the number of distinct
+-- recipient participants, not the number of observer parties.
+--
+-- Scenario: a publisher (on participant1) posts a Notice that several readers
+--           can see. Readers are placed on p1 (same node), p2 and/or p3.
+--
+-- Background: Canton sends a separately encrypted message to each recipient
+-- participant, so cost tracks how many nodes the readers are spread over.
+--
+-- Measured (body = 1,000 random chars, create cost; 0 readers = 3,958 B):
+--   1 reader on the same node  +97 B, 6 readers +607 B   -> ~100 B per party
+--   1 reader on one other node +365 B                    -> ~370 B per extra node
+--   2 readers on 2 other nodes +736 B, 12 readers +1,736 B
+-- Details: results/FINDINGS.md
+-- =============================================================================
+module Observers where
+
+template Notice
+  with
+    publisher : Party
+    readers : [Party]    -- unbounded list of observers
+    body : Text
+  where
+    signatory publisher
+    -- Every reader is an observer: each create or update is sent to every
+    -- node that hosts one of them.
+    observer readers
+
+    -- Re-creates the Notice with a new body. The new contract goes to all
+    -- readers again, so the fan-out cost is paid on every update.
+    choice Notice_Update : ContractId Notice
+      with newBody : Text
+      controller publisher
+      do create this with body = newBody

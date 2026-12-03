@@ -1,0 +1,10 @@
+.git
+tools/
+log/
+logs/
+docs/
+results/docker-run/
+results/rerun-*/
+**/.daml/
+**/__pycache__/
+.vscode/
